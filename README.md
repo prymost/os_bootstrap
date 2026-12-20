@@ -97,6 +97,15 @@ borg extract ~/Backup/borg-repo::<archive_name>
 
 ---
 
+## 🔄 Syncthing Synchronization
+
+Linux workstations declaratively install and configure Syncthing as a LAN-only systemd user service (`ansible/tasks/syncthing.yml` and `ansible/files/configure-syncthing.py`) using non-secret `syncthing_*` variables in `ansible/vars/default.yml`.
+
+- Run standalone with `ansible-playbook -K ansible/local.yml --tags syncthing`.
+- After running, pair the printed local Device ID on the remote peer to start syncing.
+
+---
+
 ## 🔐 Secrets & Dotfiles Backup (age + Bitwarden)
 
 Sensitive dotfiles (`.ssh`, `.kube`, `.gitconfig`, `.gnupg`, `.zsh_history`) and repository secrets (`ansible/vars/secrets.yml`) are backed up automatically to the Synology NAS using **asymmetric `age` encryption**.

@@ -41,7 +41,7 @@ PowerShell -ExecutionPolicy Bypass -File windows/bootstrap-windows11.ps1
 
 *   **Declarative Infrastructure as Code (Linux & macOS)**: The workstation setup is orchestrated by `ansible/local.yml`. Specific tasks are modularized under `ansible/tasks/`, templates in `ansible/templates/`, static files/scripts in `ansible/files/`, and OS variables in `ansible/vars/`.
 *   **Idempotency**: The Ansible playbook and shell scripts are designed to be run multiple times safely without side effects.
-*   **Secrets & Credentials**: Private workstation credentials (such as Syncthing pairing config `ansible/vars/secrets.yml`, `.ssh`, `.kube`, `.gnupg`, etc.) are protected using asymmetric `age` encryption via [backup_restore.sh](file:///home/boris/Workspace/os_bootstrap/backup_restore.sh).
+*   **Secrets & Credentials**: Private workstation credentials (`ansible/vars/secrets.yml`, `.ssh`, `.kube`, `.gnupg`, etc.) are protected using asymmetric `age` encryption via [backup_restore.sh](file:///home/boris/Workspace/os_bootstrap/backup_restore.sh). Non-secret Syncthing pairing settings live publicly in `ansible/vars/default.yml`.
     *   **Unattended Daily Backups**: `secrets-backup.timer` runs daily, uses the public `age` key to encrypt target dotfiles/secrets, verifies SHA-256 content hashes to avoid redundant snapshots, and pushes encrypted archives to the Synology NAS (`secrets_backup_dir`).
     *   **Day-0 Bootstrap Recovery**: On fresh OS installations, Ansible mounts the NAS, identifies missing secrets, and launches interactive decryption via Bitwarden CLI (`os_setup_secrets_key` note) or manual key entry before continuing with provisioning.
 
