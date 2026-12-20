@@ -2,6 +2,9 @@ I will record changes to this file just so i don't need to look at commit histor
 
 # Changelog
 
+2026-12-19:
+- Re-introduced LAN-only Syncthing v2 provisioning
+
 2026-10-18:
 - Decommissioned Syncthing provisioning (`ansible/tasks/syncthing.yml`, `ansible/files/configure-syncthing.py`, `ansible/local.yml`, and `syncthing` package in `ansible/vars/default.yml`) following migration to official Obsidian Sync.
 - Removed macOS network mount symlink task and variable for `~/MyNotes` in `ansible/tasks/mac_mounts.yml` and `ansible/vars/Darwin.yml`, allowing the Work MacBook Pro to maintain an independent local vault synced via Obsidian Sync.

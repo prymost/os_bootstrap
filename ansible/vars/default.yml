@@ -18,6 +18,7 @@ common_cli_packages:
   - age
   - stow
   - flatpak
+  - syncthing
   - ark
   - zip
   - unzip
@@ -99,4 +100,12 @@ workspace_repositories:
   - name: ai_stuff
     repo: "git@github.com:prymost/ai_stuff.git"
     dest: "{{ workspace_dir }}/ai_stuff"
+
+# Syncthing Photo Sync Variables (non-secret; LAN-only DS220+ pairing)
+syncthing_nas_device_id: "RPMTY2W-G66UWPE-QYULZBU-IZWE6HI-MUZWSWD-EIWGNM2-BEKM5RQ-6PHFMAO"
+syncthing_nas_address: "tcp://192.168.50.42:22000"
+syncthing_folder_id: "photos"
+syncthing_folder_label: "Photos"
+syncthing_local_path: "/media/boris/DataDrive/Photos"
+syncthing_folder_type: "sendreceive"
 
