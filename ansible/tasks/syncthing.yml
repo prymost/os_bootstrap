@@ -1,0 +1,293 @@
+---
+# ── 1. PACKAGE & PRE-FLIGHT VALIDATION ────────────────────────────────────
+
+# Kept alongside common_cli_packages so standalone --tags syncthing works on fresh hosts.
+- name: Ensure Syncthing package is installed
+  ansible.builtin.package:
+    name: syncthing
+    state: present
+
+- name: Validate Syncthing configuration variables
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ playbook_dir }}/files/configure-syncthing.py"
+      - --validate
+      - --nas-device-id
+      - "{{ syncthing_nas_device_id | default('') }}"
+      - --nas-address
+      - "{{ syncthing_nas_address | default('') }}"
+      - --folder-id
+      - "{{ syncthing_folder_id | default('') }}"
+      - --folder-label
+      - "{{ syncthing_folder_label | default(syncthing_folder_id | default('')) }}"
+      - --local-path
+      - "{{ syncthing_local_path | default('') }}"
+      - --folder-type
+      - "{{ syncthing_folder_type | default('') }}"
+  check_mode: no
+  changed_when: false
+
+
+# ── 2. MOUNT & DIRECTORY SAFETY GUARDS ────────────────────────────────────
+# Never create syncthing_local_path with state: directory; refuse to proceed
+# if DataDrive is unmounted or the photo directory is missing/empty.
+
+- name: Normalize Syncthing local path and HDD mount point
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |-
+        import os, sys
+        for arg in sys.argv[1:]:
+            print(os.path.realpath(os.path.abspath(os.path.expanduser(arg))))
+      - "{{ syncthing_local_path }}"
+      - "{{ hdd_mount_point }}"
+  register: syncthing_normalized_paths
+  check_mode: no
+  changed_when: false
+  become: yes
+  become_user: "{{ target_user }}"
+
+- name: Set resolved Syncthing local path fact
+  ansible.builtin.set_fact:
+    syncthing_local_path_resolved: "{{ syncthing_normalized_paths.stdout_lines[0] }}"
+
+- name: Verify HDD mount point is mounted when sync path is at or under it
+  ansible.builtin.command:
+    argv:
+      - mountpoint
+      - -q
+      - "{{ syncthing_normalized_paths.stdout_lines[1] }}"
+  check_mode: no
+  changed_when: false
+  when: >
+    syncthing_local_path_resolved == syncthing_normalized_paths.stdout_lines[1]
+    or syncthing_local_path_resolved.startswith(syncthing_normalized_paths.stdout_lines[1] + '/')
+
+- name: Stat Syncthing local directory
+  ansible.builtin.stat:
+    path: "{{ syncthing_local_path_resolved }}"
+  register: syncthing_local_dir_stat
+  check_mode: no
+
+- name: Fail if Syncthing local directory does not exist or is not a directory
+  ansible.builtin.fail:
+    msg: >
+      Syncthing local path '{{ syncthing_local_path_resolved }}' does not exist or is not a directory.
+      Refusing to create it to prevent syncing into an empty or unmounted path.
+  when: not syncthing_local_dir_stat.stat.exists or not syncthing_local_dir_stat.stat.isdir
+
+- name: Check that Syncthing local directory has entries beyond Syncthing metadata
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |-
+        import os, sys
+        ignored = {".stignore", ".stfolder"}
+        with os.scandir(sys.argv[1]) as it:
+            found = any(entry.name not in ignored for entry in it)
+        sys.exit(0 if found else 3)
+      - "{{ syncthing_local_path_resolved }}"
+  register: syncthing_nonempty_check
+  check_mode: no
+  changed_when: false
+  failed_when: syncthing_nonempty_check.rc not in [0, 3]
+  become: yes
+  become_user: "{{ target_user }}"
+
+- name: Fail if Syncthing local directory is empty
+  ansible.builtin.fail:
+    msg: >
+      Syncthing local path '{{ syncthing_local_path_resolved }}' contains no entries other than
+      '.stignore' or '.stfolder'. Refusing to configure Syncthing against an empty source directory.
+  when: syncthing_nonempty_check.rc == 3
+
+
+# ── 3. IGNORE PATTERNS ────────────────────────────────────────────────────
+# Managed before Syncthing starts so ignored paths are never scanned initially.
+
+- name: Manage Syncthing .stignore patterns
+  ansible.builtin.blockinfile:
+    path: "{{ syncthing_local_path_resolved }}/.stignore"
+    create: yes
+    marker: "// {mark} ANSIBLE MANAGED BLOCK - photo-backup-pipeline"
+    block: |
+      @eaDir
+      .DS_Store
+      Thumbs.db
+      #recycle
+    owner: "{{ target_user }}"
+    group: "{{ target_user }}"
+    mode: "0644"
+
+
+# ── 4. LINGERING, CONFIG GENERATION & SERVICE MANAGEMENT ──────────────────
+
+- name: Enable lingering for user to run user systemd services
+  ansible.builtin.command: "loginctl enable-linger {{ target_user }}"
+  args:
+    creates: "/var/lib/systemd/linger/{{ target_user }}"
+
+- name: Check if syncthing binary is installed
+  ansible.builtin.shell: command -v syncthing
+  register: syncthing_bin_check
+  check_mode: no
+  failed_when: false
+  changed_when: false
+
+- name: Configure Syncthing v2 config and user service
+  when: syncthing_bin_check.rc == 0
+  block:
+    - name: Determine Syncthing configuration path
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |-
+            import subprocess, sys
+            proc = subprocess.run(["syncthing", "paths"], check=True, capture_output=True, text=True)
+            lines = proc.stdout.splitlines()
+            for idx, line in enumerate(lines):
+                if line.strip() == "Configuration file:":
+                    if idx + 1 < len(lines) and lines[idx + 1].strip():
+                        print(lines[idx + 1].strip())
+                        sys.exit(0)
+                    break
+            print("Could not locate 'Configuration file:' in 'syncthing paths' output", file=sys.stderr)
+            sys.exit(1)
+      register: syncthing_config_path_raw
+      check_mode: no
+      changed_when: false
+      become: yes
+      become_user: "{{ target_user }}"
+
+    - name: Set Syncthing config path fact
+      ansible.builtin.set_fact:
+        syncthing_config_path: "{{ syncthing_config_path_raw.stdout.strip() }}"
+
+    - name: Stat Syncthing config.xml
+      ansible.builtin.stat:
+        path: "{{ syncthing_config_path }}"
+      register: syncthing_config_stat
+      check_mode: no
+      become: yes
+      become_user: "{{ target_user }}"
+
+    - name: Generate initial Syncthing config if missing
+      ansible.builtin.command:
+        argv:
+          - syncthing
+          - generate
+      become: yes
+      become_user: "{{ target_user }}"
+      when: not syncthing_config_stat.stat.exists
+
+    - name: Reconcile Syncthing config.xml and announce local Device ID
+      when: syncthing_config_stat.stat.exists or not ansible_check_mode
+      block:
+        - name: Read local Syncthing device ID
+          ansible.builtin.command:
+            argv:
+              - syncthing
+              - device-id
+          register: syncthing_local_device_id
+          check_mode: no
+          changed_when: false
+          become: yes
+          become_user: "{{ target_user }}"
+
+        - name: Check whether Syncthing config.xml requires changes
+          ansible.builtin.command:
+            argv:
+              - python3
+              - "{{ playbook_dir }}/files/configure-syncthing.py"
+              - --dry-run
+              - --config
+              - "{{ syncthing_config_path }}"
+              - --nas-device-id
+              - "{{ syncthing_nas_device_id }}"
+              - --nas-address
+              - "{{ syncthing_nas_address }}"
+              - --folder-id
+              - "{{ syncthing_folder_id }}"
+              - --folder-label
+              - "{{ syncthing_folder_label | default(syncthing_folder_id | default('')) }}"
+              - --local-path
+              - "{{ syncthing_local_path_resolved }}"
+              - --local-device-id
+              - "{{ syncthing_local_device_id.stdout.strip() }}"
+              - --folder-type
+              - "{{ syncthing_folder_type }}"
+          register: syncthing_dry_run
+          check_mode: no
+          changed_when: false
+          become: yes
+          become_user: "{{ target_user }}"
+
+        - name: Stop Syncthing user service before updating config.xml
+          ansible.builtin.systemd:
+            name: syncthing
+            state: stopped
+            scope: user
+          become: yes
+          become_user: "{{ target_user }}"
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ target_uid | default('1000') }}"
+            DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ target_uid | default('1000') }}/bus"
+          register: syncthing_stop_result
+          failed_when:
+            - syncthing_stop_result.failed | default(false)
+            - "'could not find' not in (syncthing_stop_result.msg | default('') | lower)"
+            - "'not loaded' not in (syncthing_stop_result.msg | default('') | lower)"
+            - "'not found' not in (syncthing_stop_result.msg | default('') | lower)"
+            - "'inactive' not in (syncthing_stop_result.msg | default('') | lower)"
+          when: syncthing_dry_run.stdout.strip() == 'CHANGED'
+
+        - name: Apply Syncthing device, folder, GUI, and LAN-only configuration
+          ansible.builtin.command:
+            argv:
+              - python3
+              - "{{ playbook_dir }}/files/configure-syncthing.py"
+              - --config
+              - "{{ syncthing_config_path }}"
+              - --nas-device-id
+              - "{{ syncthing_nas_device_id }}"
+              - --nas-address
+              - "{{ syncthing_nas_address }}"
+              - --folder-id
+              - "{{ syncthing_folder_id }}"
+              - --folder-label
+              - "{{ syncthing_folder_label | default(syncthing_folder_id | default('')) }}"
+              - --local-path
+              - "{{ syncthing_local_path_resolved }}"
+              - --local-device-id
+              - "{{ syncthing_local_device_id.stdout.strip() }}"
+              - --folder-type
+              - "{{ syncthing_folder_type }}"
+          register: syncthing_config_result
+          changed_when: "syncthing_config_result.stdout.strip() == 'CHANGED'"
+          become: yes
+          become_user: "{{ target_user }}"
+          when: syncthing_dry_run.stdout.strip() == 'CHANGED'
+
+        - name: Output local Syncthing Device ID for NAS pairing
+          ansible.builtin.debug:
+            msg: >-
+              Local Syncthing Device ID: {{ syncthing_local_device_id.stdout.strip() }}.
+              Pair this device in the NAS Syncthing GUI and share folder '{{ syncthing_folder_id }}'
+              ({{ syncthing_folder_label }}) with it.
+
+    - name: Ensure Syncthing user service is enabled and started
+      ansible.builtin.systemd:
+        name: syncthing
+        enabled: yes
+        state: started
+        scope: user
+      become: yes
+      become_user: "{{ target_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ target_uid | default('1000') }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ target_uid | default('1000') }}/bus"

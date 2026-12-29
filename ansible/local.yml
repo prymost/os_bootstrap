@@ -48,6 +48,13 @@
     - name: Restore encrypted secrets from NAS if missing
       ansible.builtin.include_tasks: tasks/restore_secrets.yml
 
+    - name: Configure Syncthing photo synchronization
+      ansible.builtin.include_tasks:
+        file: tasks/syncthing.yml
+        apply:
+          tags: syncthing
+      tags: syncthing
+
     - name: Configure system update automation
       ansible.builtin.include_tasks: tasks/system_updates.yml
 
