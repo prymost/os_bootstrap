@@ -57,10 +57,7 @@ purged_os_packages:
 borg_repository: "{{ nas_backup_base_dir }}/borg-repo"
 borg_backup_sources:
   - "{{ target_home }}/MyNotes"
-  - "/media/boris/DataDrive/Documents"
-  - "/media/boris/DataDrive/all Nata"
   - "/media/boris/DataDrive/Music"
-  - "/media/boris/DataDrive/Photos"
   - "/media/boris/DataDrive/Resources"
   - "/media/boris/DataDrive/Roms"
   - "/media/boris/DataDrive/Video"

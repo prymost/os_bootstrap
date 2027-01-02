@@ -83,7 +83,7 @@ mkdir ~/restore-mount
 borg mount ~/Backup/borg-repo ~/restore-mount
 
 # Browse and copy files as needed (e.g., using Dolphin/Nautilus or cp)
-cp -r ~/restore-mount/<archive_name>/media/boris/DataDrive/Documents/File.txt ~/Desktop/
+cp -r ~/restore-mount/<archive_name>/media/boris/DataDrive/Resources/Documents/File.txt ~/Desktop/
 
 # Always unmount when finished
 borg umount ~/restore-mount
